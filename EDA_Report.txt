@@ -1,0 +1,211 @@
+================================================================================
+QBO BOT ASSESSMENT DATASET - EDA & DATA QUALITY REPORT
+================================================================================
+Source file       : QBO_Bot_Assessment_Dataset_1000.csv
+Dictionary        : Data Dictionary.md
+Rows              : 1,000
+Columns           : 14
+Date range        : 01/01/2026 - 03/31/2026 (Q1 2026, ~90 days)
+Date format       : MM/DD/YYYY (string, no timezone)
+Granularity (per dictionary): one record per Campaign / Product / Date
+Report generated  : Mon, 11 May 2026
+
+================================================================================
+1. WHAT THIS DATASET IS
+================================================================================
+A marketing-funnel performance dataset for Intuit QuickBooks Online (QBO),
+covering paid + organic acquisition across multiple channels and campaigns,
+plus secondary-product attach (Payroll / Time / Payments) and retention
+metrics.
+
+Funnel logic (per dictionary):
+    Impressions -> Clicks -> Page Views -> Trial Starts -> GNS (Signups)
+        -> Attach (cross-sell) + Active Users (retention)
+        -> Churned Customers (exit) ; Total Revenue is the financial outcome.
+
+================================================================================
+2. SCHEMA (with observed types & values)
+================================================================================
+ #  Column                     Dict type   Observed    Distinct / range
+ 1  Date                       Date/String String      01/01/2026 - 03/31/2026
+ 2  Acquisition Channel        String      5 values    Affiliate, Paid Social,
+                                                       Organic Search, Email,
+                                                       Paid Search
+ 3  Campaign Name              String     12 values    see mapping in sec. 2.1
+ 4  Spend (USD)                Integer    Integer      0 (organic) to ~25,000
+ 5  Impressions                Integer    Integer      ~13,000 to ~890,000
+ 6  Clicks                     Integer    Integer      low hundreds to ~40,000
+ 7  Page Views                 Integer    Integer      low hundreds to ~34,000
+ 8  Trial Starts               Integer    Integer      tens to ~5,000
+ 9  GNS (Signups)              Integer    Integer      tens to ~3,000
+10  Attach Product             String     3 values     QBO Payroll, QBO Time,
+                                                       QBO Payments
+11  Gross New Attach           Integer    Integer      single digits to ~1,000
+12  Active Users (30 Days)     Integer    Integer      tens to ~2,700
+13  Churned Customers          Integer    Integer      single digits to ~260
+14  Total Revenue (USD)        Float      Float        ~$2,700 to ~$162,000
+                                          (1-2 decimals)
+
+2.1 Channel -> Campaign mapping (consistent across the file)
+    Affiliate       : Review_Site_B, Partner_Blog_A
+    Paid Social     : IG_Lookalike, FB_Retargeting, LI_B2B_Targeting
+    Organic Search  : SEO_AlwaysOn, Content_Marketing_Blog   (Spend always = 0)
+    Email           : Onboarding_Drip, Promo_SpringSale, March_Newsletter
+    Paid Search     : Q1_Search_Branded, Q1_Search_NonBrand
+
+================================================================================
+3. FUNNEL SANITY (per-row business logic)
+================================================================================
+Expected ordering, per dictionary:
+    Impressions >= Clicks >= Page Views >= Trial Starts >= GNS >= Gross New Attach
+
+The broad shape holds across the file, with systematic exceptions noted in
+Section 5.
+
+================================================================================
+4. EXPLORATORY DATA ANALYSIS (descriptive observations)
+================================================================================
+- Channel mix         : roughly even spread across all 5 channels; multiple
+                        rows per channel per day (consistent with the stated
+                        Campaign x Product x Date grain).
+- Spend distribution  : heavy right-skew. Paid Social & Paid Search dominate
+                        spend; Affiliate is mid; Email is small; Organic = 0.
+                        No zero-spend rows under paid channels were observed.
+- Impressions vs Spend: imperfect correlation. Affiliate & Paid Social
+                        occasionally produce huge impressions with modest
+                        spend; Paid Search has both high spend and high volume.
+- Conversion bands    :
+    * Page Views -> Trial Starts : commonly ~10-15%
+    * Trial Starts -> GNS        : commonly ~40-55%
+  Examples:
+    Line 9  (Q1_Search_Branded): PV 32,470 -> Trial 4,350 (13.4%) -> GNS 2,237 (51% of trials)
+    Line 36 (IG_Lookalike)     : PV  1,920 -> Trial   229 (11.9%) -> GNS   103 (45% of trials)
+- Attach rate         : Gross New Attach / GNS typically 10-35% depending on
+                        campaign and product.
+- Revenue per signup  : roughly $40-$80 per GNS across rows; no order-of-
+                        magnitude outliers spotted.
+- Churn               : usually low single-digit % of Active Users; no rows
+                        where Churned > Active.
+- Organic vs Paid     : SEO_AlwaysOn and Content_Marketing_Blog repeatedly
+                        deliver large GNS at $0 spend. Strongest ROI by
+                        construction; ROAS is undefined (divide-by-zero),
+                        so treat organic separately in any ROI analysis.
+- Email               : lowest spend but Onboarding_Drip and March_Newsletter
+                        show strong conversion-to-signup ratios, consistent
+                        with marketing to an existing audience.
+
+================================================================================
+5. DATA-QUALITY ISSUES & INCONSISTENCIES
+================================================================================
+
+5.1 GRANULARITY VIOLATION  (most important issue)
+    Dictionary claims: "One record per Campaign / Product / Date combination."
+    The data violates this. Examples on 01/01/2026:
+        Line 8  : Paid Social, IG_Lookalike, QBO Payroll
+        Line 10 : Paid Social, IG_Lookalike, QBO Payroll  <- same key, diff metrics
+    Same pattern recurs throughout the file (e.g., lines 14 & 17, 25 & 26,
+    and many rows in March).
+    Implication: the true grain is finer than documented (likely ad-set /
+    creative / placement), OR these are genuine duplicates. Any join,
+    aggregation, or per-row rate will be wrong unless you either
+       (a) aggregate by the true business key first, or
+       (b) introduce a missing dimension (e.g., ad_set_id).
+
+5.2 FUNNEL-ORDER VIOLATIONS  (Clicks > Page Views)
+    Examples:
+        Line  11 : Clicks 3,438 > Page Views 3,208
+        Line  14 : Clicks 6,450 > Page Views 6,071
+        Line 491 : Clicks 9,750 > Page Views 7,834
+        Line 921 : Clicks 3,999 > Page Views 3,707
+    Physically possible (clicks that fail to resolve to a page view due to
+    bounce / drop-off / tracking lag), but it contradicts the dictionary's
+    stated funnel ordering. Flag explicitly; do not treat the funnel as
+    strictly monotonic.
+
+5.3 ACTIVE USERS (30 DAYS) < GNS (SIGNUPS)  -- systemic
+    Dictionary: Active Users (30 Days) = "Total unique users active in the
+    last 30 days". Logically, that should be >= same-period new signups.
+    In the data it is almost always LESS than GNS:
+        Line 2 : GNS 694, Active 507
+        Line 4 : GNS 438, Active 382
+        Line 6 : GNS 225, Active 210
+    ... hundreds more rows show the same pattern.
+    Likely interpretations:
+      (a) The field is actually "Active users from THIS campaign cohort
+          within 30 days" (a cohort metric), not a global last-30-days
+          snapshot. Then Active <= GNS is expected.
+      (b) The dictionary description is wrong / ambiguous.
+    Either way, the dictionary and the data do not agree. Reconcile before
+    any retention analysis.
+
+5.4 CAMPAIGN NAMES INCONSISTENT WITH DATE
+    - Promo_SpringSale appears on Jan 1, Feb 18, etc. A "Spring Sale"
+      running in early January is suspicious (spring starts ~Mar 20).
+    - March_Newsletter appears on Jan 2, Jan 3, Jan 6, ... A newsletter
+      labelled "March" running in January.
+    Not technical errors, but semantic inconsistencies that will confuse
+    anyone using campaign name as a proxy for timing.
+
+5.5 DATE COLUMN IS A STRING, NOT A DATE TYPE
+    Dictionary lists it as "Date/String"; values are MM/DD/YYYY. No
+    timezone, not ISO-8601. Disambiguation is only possible because we
+    see 02/13, 03/31, etc., which are impossible under DD/MM. Downstream
+    tooling must parse explicitly with %m/%d/%Y.
+
+5.6 COLUMN-HEADER HYGIENE
+    Headers contain spaces, parentheses, and units:
+        "Spend (USD)", "Active Users (30 Days)",
+        "GNS (Signups)", "Total Revenue (USD)"
+    Will need quoting/escaping or renaming (e.g., spend_usd,
+    active_users_30d, gns_signups, total_revenue_usd) for SQL / pandas.
+
+5.7 MIXED DECIMAL PRECISION ON REVENUE
+    Total Revenue (USD) mostly has 2 decimals but sometimes 1
+    (e.g., 39337.1, 45972.48). Not a correctness issue. Normalize to 2 dp.
+
+5.8 NO MISSING VALUES OBSERVED IN SAMPLED ROWS
+    In the slices read (start, middle, end), every cell is populated and
+    no NA/blank values appear. Confirm programmatically across all 1,000
+    rows.
+
+5.9 NO NATURAL PRIMARY KEY
+    Because of 5.1, there is no natural primary key in the file. A
+    synthetic row_id is recommended for downstream work.
+
+5.10 DICTIONARY FILE ARTIFACTS
+     Data Dictionary.md carries Google-Docs export artifacts:
+        - "##" repeated as bullet prefixes
+        - two large embedded base64 PNGs (image1, image2) for the funnel
+          flowchart
+        - heading levels that do not cleanly nest
+     Substantive content is fine; markdown will not render cleanly
+     everywhere.
+
+================================================================================
+6. SUGGESTED NEXT STEPS (analyst checklist)
+================================================================================
+1. Re-establish the true grain. Either pull the missing dimension or
+   aggregate to Date x Channel x Campaign x Product and decide how to
+   combine duplicate rows (sum metrics).
+2. Reconcile the Active Users definition. Confirm whether it is a cohort
+   metric or a global snapshot; update the dictionary.
+3. Decide policy for funnel violations (Clicks > Page Views): keep as-is,
+   cap at Page Views, or flag and exclude.
+4. Normalize types. Parse Date, snake_case headers, force Total Revenue
+   to 2 dp.
+5. Standard KPIs to compute next (per Channel and per Campaign):
+     CTR          = Clicks / Impressions
+     LPVR         = Page Views / Clicks
+     Trial Rate   = Trial Starts / Page Views
+     Signup Rate  = GNS / Trial Starts
+     CAC          = Spend / GNS              (skip Organic, where Spend=0)
+     Attach Rate  = Gross New Attach / GNS
+     ARPU         = Total Revenue / GNS
+     ROAS         = Total Revenue / Spend    (skip Organic)
+     Churn Rate   = Churned / Active Users
+6. Investigate campaign-name mismatches (Spring / March naming). Either
+   rename, or document them as evergreen.
+
+================================================================================
+END OF REPORT
+================================================================================
